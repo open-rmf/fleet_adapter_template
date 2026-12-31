@@ -62,6 +62,9 @@ class TrafficLightCommandHandle:
         # pause_at_checkpoint() in response to WaitAtNextCheckpoint.
         self._gated_at_cp = None
 
+        # True while the initial start-of-path pause() has not yet succeeded.
+        self._start_pause_pending = False
+
         # Flips True once waiting_at(0) returns Resume on this path. Until
         # then we keep calling waiting_at(0).
         self._authorized_past_start = False
@@ -97,6 +100,7 @@ class TrafficLightCommandHandle:
                 return
             self._paused_by_rmf = True
             self._gated_at_cp = None
+            self._start_pause_pending = False
 
     def resume_cb(self):
         """Resume the robot."""
@@ -205,7 +209,9 @@ class TrafficLightCommandHandle:
             # The snapshot at the top of update_state catches it up.
             self._cached_last_cp = -1
             # we pause robot immediately on a new path start
-            if not self.robot_api.pause(self.robot_name):
+            self._start_pause_pending = not self.robot_api.pause(
+                self.robot_name)
+            if self._start_pause_pending:
                 self.logger.warn(
                     f'[{self.robot_name}] pause command failed '
                     f'(start-of-path gate)')
@@ -215,9 +221,17 @@ class TrafficLightCommandHandle:
             self._reset_log_trackers()
             return
 
-        # Path just started. Keep calling waiting_at(0) until the blockade
-        # gives us Resume.
+        # Path just started. Retry the initial pause if it failed, then keep
+        # calling waiting_at(0) until the blockade gives us Resume.
         if not self._authorized_past_start:
+            if self._start_pause_pending:
+                if not self.robot_api.pause(self.robot_name):
+                    self.logger.warn(
+                        f'[{self.robot_name}] pause command failed '
+                        f'(start-of-path gate)')
+                else:
+                    self._start_pause_pending = False
+                return
             self._handle_waiting_at(0)
             if (self._last_waiting_at_result
                     == etl.WaitingInstruction.Resume):
@@ -464,6 +478,7 @@ class TrafficLightCommandHandle:
         self._cached_last_cp = -1
         self._paused_by_rmf = False
         self._gated_at_cp = None
+        self._start_pause_pending = False
         self._authorized_past_start = False
         self._reset_log_trackers()
 
